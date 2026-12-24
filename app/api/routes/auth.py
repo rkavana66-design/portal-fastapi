@@ -43,6 +43,11 @@ def _create_verification_token(db: Session, user: User, purpose: str, hours: int
 def signup(payload: SignupRequest, request: Request, db: Session = Depends(get_db)):
     limiter.check(f"signup:{client_ip(request)}", 5, 3600)
 
+    # Only students and recruiters can be created through public signup.
+    # Admin accounts are never created here.
+    if payload.role not in (UserRole.student, UserRole.recruiter):
+        raise HTTPException(status_code=400, detail="That account type cannot be created here.")
+
     domain = payload.email.split("@")[1].lower()
 
     if payload.role == UserRole.recruiter and domain in FREE_EMAIL_DOMAINS:
@@ -191,4 +196,8 @@ def reset_password(token: str, payload: ResetPasswordRequest, db: Session = Depe
     db.commit()
 
     return MessageResponse(message="Password updated. You can now log in with your new password.")
-    
+
+Check the database for unexpected admins (5 minutes)
+
+Open neon.com, sign in, open your project, and click SQL Editor.
+Run this. Your table may be named differently, so if it says the table doesn't exist, tell me the name you see in the Tables list:
