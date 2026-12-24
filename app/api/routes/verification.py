@@ -307,3 +307,14 @@ def verify_external_profiles(
         linkedin=LinkedinVerification(**linkedin_result),
         portfolio=PortfolioVerification(**portfolio_result),
     )
+
+# ---------- Alias: the profile page calls this address ----------
+student_alias_router = APIRouter(prefix="/api/student/profile", tags=["verification"])
+
+
+@student_alias_router.post("/verify-external", response_model=ExternalProfileVerificationResponse)
+def verify_external_alias(
+    current_user: User = Depends(require_role(UserRole.student)),
+    db: Session = Depends(get_db),
+):
+    return verify_external_profiles(current_user=current_user, db=db)
