@@ -363,3 +363,13 @@ def _safe_fetch_status(url: str) -> Optional[int]:
             return None
     return None
 
+def verify_portfolio_url(portfolio_url: Optional[str]) -> dict:
+    """The link must be well formed; portfolio_reachable says whether the site loads."""
+    result = {"portfolio_verified": "self_reported", "portfolio_url": None, "portfolio_reachable": None}
+    if portfolio_url and _is_well_formed_url(portfolio_url):
+        normalized = _normalize_url(portfolio_url)
+        result["portfolio_url"] = normalized
+        status = _safe_fetch_status(normalized)
+        result["portfolio_reachable"] = None if status is None else (200 <= status < 400)
+    return result
+
