@@ -1,8 +1,9 @@
 import os
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import text
 
 from app.db.session import Base, engine, SessionLocal
 from app.models import models  # noqa: F401 — ensures models are registered before create_all
@@ -90,3 +91,15 @@ def one_time_setup_from_env():
 @app.get("/api/health")
 def health():
     return {"status": "ok"}
+
+
+@app.get("/api/health/db")
+def health_db():
+    """Runs one tiny query, so the database counts as 'accessed'."""
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+        return {"status": "ok", "database": "ok"}
+    except Exception as e:
+        print(f"[HEALTH] Database check failed: {e}", flush=True)
+        raise HTTPException(status_code=503, detail="Database not reachable")
