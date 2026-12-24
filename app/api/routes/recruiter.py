@@ -21,11 +21,21 @@ UPLOAD_ROOT = Path(settings.upload_dir)
 # browsers can actually open.
 BACKEND_BASE_URL = "https://portal-fastapi.onrender.com"
 
+MAX_RESULTS = 50
+# When a minimum score is requested we must look at more students than we
+# return, because the score filter runs after the database query.
+SCORE_FILTER_SCAN_LIMIT = 300
+
 
 def _photo_url(student: Student) -> str | None:
     if not student.profile_photo_path:
         return None
-    relative = Path(student.profile_photo_path).relative_to(UPLOAD_ROOT).as_posix()
+    try:
+        relative = Path(student.profile_photo_path).relative_to(UPLOAD_ROOT).as_posix()
+    except ValueError:
+        # The stored path is outside the uploads folder: show no photo
+        # instead of failing the whole request.
+        return None
     return f"{BACKEND_BASE_URL}/uploads/{relative}"
 
 
@@ -48,9 +58,9 @@ def search_candidates(
     recruiter: Recruiter = Depends(get_current_recruiter),
     db: Session = Depends(get_db),
 ):
-    # Log this search for the skill-demand dashboard (Step 6) — only when
-    # there's an actual query, since a bare discipline-only browse isn't a
-    # meaningful "skill" signal on its own.
+    # Log this search for the skill-demand dashboard — only when there's an
+    # actual query, since a bare discipline-only browse isn't a meaningful
+    # "skill" signal on its own.
     if q:
         db.add(SearchLog(recruiter_id=recruiter.id, query_text=q, discipline=discipline))
         db.commit()
@@ -69,7 +79,8 @@ def search_candidates(
             or_(Student.name.ilike(pattern), Student.id.in_(matching_student_ids))
         )
 
-    students = query.order_by(Student.name).limit(50).all()
+    fetch_limit = SCORE_FILTER_SCAN_LIMIT if min_score is not None else MAX_RESULTS
+    students = query.order_by(Student.name).limit(fetch_limit).all()
 
     results: list[CandidateSummary] = []
     for student in students:
@@ -91,6 +102,8 @@ def search_candidates(
                 verified_documents_count=verified_count,
             )
         )
+        if len(results) >= MAX_RESULTS:
+            break
 
     return results
 
@@ -109,8 +122,8 @@ def get_candidate_resume(
     verified_count = sum(1 for d in student.documents if d.verification_status == "verified")
 
     # Reuses the exact same response shape students see on their own profile —
-    # a recruiter gets the same trustworthy, AI-verified resume, not a
-    # separate/duplicated view that could drift out of sync.
+    # a recruiter gets the same resume, not a separate/duplicated view that
+    # could drift out of sync.
     return StudentProfileResponse(
         id=student.id,
         user_id=student.user_id,
