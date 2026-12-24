@@ -197,7 +197,3 @@ def reset_password(token: str, payload: ResetPasswordRequest, db: Session = Depe
 
     return MessageResponse(message="Password updated. You can now log in with your new password.")
 
-Check the database for unexpected admins (5 minutes)
-
-Open neon.com, sign in, open your project, and click SQL Editor.
-Run this. Your table may be named differently, so if it says the table doesn't exist, tell me the name you see in the Tables list:
