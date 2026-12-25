@@ -262,13 +262,14 @@ def list_upcoming_interviews(
     recruiter: Recruiter = Depends(get_current_recruiter),
     db: Session = Depends(get_db),
 ):
-     interviews = (
+    interviews = (
         db.query(Interview)
         .filter(Interview.recruiter_id == recruiter.id)
         .filter(Interview.status == "scheduled")
         .order_by(Interview.scheduled_at)
         .all()
-     )
+    )
+
     results = []
     for interview in interviews:
         student = db.query(Student).filter(Student.id == interview.student_id).first()
