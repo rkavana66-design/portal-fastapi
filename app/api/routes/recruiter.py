@@ -1,3 +1,5 @@
+import html
+import os
 from datetime import datetime, timezone
 from uuid import UUID
 from pathlib import Path
@@ -8,11 +10,15 @@ from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.api.deps import require_role
-from app.models.models import User, UserRole, Student, Recruiter, Skill, Interview, SearchLog
+from app.models.models import (
+    User, UserRole, Student, Recruiter, RecruiterOrg, Skill, Interview, SearchLog,
+)
 from app.schemas.student import StudentProfileResponse
 from app.schemas.interview import CandidateSummary, InterviewCreate, InterviewResponse
 from app.services.language_scores import compute_language_scores, top_language_scores
 from app.core.config import settings
+from app.core.rate_limit import limiter
+from app.utils.email import send_email
 
 router = APIRouter(prefix="/api/recruiter", tags=["recruiter"])
 
@@ -39,6 +45,25 @@ def _photo_url(student: Student) -> str | None:
     return f"{BACKEND_BASE_URL}/uploads/{relative}"
 
 
+# ---------- Recruiter approval (controlled from Render settings) ----------
+def _csv_env(name: str) -> set[str]:
+    return {item.strip().lower() for item in os.environ.get(name, "").split(",") if item.strip()}
+
+
+def _is_approved_recruiter(email: str) -> bool:
+    """
+    A recruiter is approved if their exact email is in APPROVED_RECRUITER_EMAILS,
+    or their email domain is in APPROVED_RECRUITER_DOMAINS (comma separated).
+    With neither setting, nobody is approved.
+    """
+    email = (email or "").strip().lower()
+    if not email or "@" not in email:
+        return False
+    if email in _csv_env("APPROVED_RECRUITER_EMAILS"):
+        return True
+    return email.split("@")[-1] in _csv_env("APPROVED_RECRUITER_DOMAINS")
+
+
 def get_current_recruiter(
     current_user: User = Depends(require_role(UserRole.recruiter)),
     db: Session = Depends(get_db),
@@ -46,7 +71,38 @@ def get_current_recruiter(
     recruiter = db.query(Recruiter).filter(Recruiter.user_id == current_user.id).first()
     if recruiter is None:
         raise HTTPException(status_code=404, detail="Recruiter profile not found for this account")
+    if not _is_approved_recruiter(current_user.email):
+        raise HTTPException(
+            status_code=403,
+            detail="Your recruiter account is waiting for approval from the portal admin.",
+        )
     return recruiter
+
+
+def _notify_student_of_interview(db: Session, recruiter: Recruiter, student: Student) -> None:
+    """
+    Emails the student that an interview was scheduled. The recruiter's own
+    notes and links are deliberately NOT included, so the portal can't be
+    used to send arbitrary text or links to students.
+    """
+    try:
+        student_user = db.query(User).filter(User.id == student.user_id).first()
+        if student_user is None or not student_user.email:
+            return
+        org = db.query(RecruiterOrg).filter(RecruiterOrg.id == recruiter.org_id).first()
+        org_name = html.escape(org.name if org and org.name else "a company")
+        recruiter_name = html.escape(recruiter.name or "A recruiter")
+        student_name = html.escape(student.name or "there")
+        body = (
+            f"<p>Hello {student_name},</p>"
+            f"<p>{recruiter_name} from {org_name} has scheduled an interview with you "
+            f"on the Placement Portal.</p>"
+            f"<p>Log in to the portal to see the date, time and details.</p>"
+        )
+        send_email(student_user.email, "New interview request — Placement Portal", body)
+    except Exception as e:
+        # A failed email must never stop the interview from being saved.
+        print(f"[RECRUITER] Could not send interview email: {e}", flush=True)
 
 
 # ---------- a) SEARCH CANDIDATES ----------
@@ -156,6 +212,9 @@ def schedule_interview(
     recruiter: Recruiter = Depends(get_current_recruiter),
     db: Session = Depends(get_db),
 ):
+    # At most 10 interview bookings per recruiter per hour.
+    limiter.check(f"interview:{recruiter.id}", 10, 3600)
+
     student = db.query(Student).filter(Student.id == payload.student_id).first()
     if student is None:
         raise HTTPException(status_code=404, detail="Candidate not found")
@@ -182,6 +241,8 @@ def schedule_interview(
     db.commit()
     db.refresh(interview)
 
+    _notify_student_of_interview(db, recruiter, student)
+
     return InterviewResponse(
         id=interview.id,
         student_id=interview.student_id,
@@ -201,7 +262,7 @@ def list_upcoming_interviews(
     recruiter: Recruiter = Depends(get_current_recruiter),
     db: Session = Depends(get_db),
 ):
-    interviews = (
+     interviews = (
         db.query(Interview)
         .filter(Interview.recruiter_id == recruiter.id)
         .filter(Interview.status == "scheduled")
