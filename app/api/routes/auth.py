@@ -1,3 +1,4 @@
+import os
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -23,6 +24,10 @@ FREE_EMAIL_DOMAINS = {"gmail.com", "yahoo.com", "outlook.com", "hotmail.com", "i
 
 VERIFY_TOKEN_HOURS = 24
 RESET_TOKEN_HOURS = 1
+
+
+def _csv_env(name: str) -> set[str]:
+    return {item.strip().lower() for item in os.environ.get(name, "").split(",") if item.strip()}
 
 
 def _create_verification_token(db: Session, user: User, purpose: str, hours: int) -> str:
@@ -144,7 +149,13 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
         raise HTTPException(status_code=401, detail="Invalid email or password")
 
     if not user.is_verified:
-        raise HTTPException(status_code=403, detail="Please verify your email before logging in.")
+        # Demo/testing only: emails listed in AUTO_VERIFY_EMAILS (a Render setting,
+        # comma separated) are marked verified on a correct-password login.
+        if email in _csv_env("AUTO_VERIFY_EMAILS"):
+            user.is_verified = True
+            db.commit()
+        else:
+            raise HTTPException(status_code=403, detail="Please verify your email before logging in.")
 
     limiter.reset(f"login-email:{email}")
 
@@ -196,4 +207,3 @@ def reset_password(token: str, payload: ResetPasswordRequest, db: Session = Depe
     db.commit()
 
     return MessageResponse(message="Password updated. You can now log in with your new password.")
-
