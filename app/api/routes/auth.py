@@ -228,3 +228,33 @@ def reset_password(token: str, payload: ResetPasswordRequest, db: Session = Depe
     db.commit()
 
     return MessageResponse(message="Password updated. You can now log in with your new password.")
+
+from app.api.deps import require_role  # noqa: E402
+
+
+@router.get("/admin/recruiters")
+def admin_list_recruiters(
+    current_user: User = Depends(require_role(UserRole.admin)),
+    db: Session = Depends(get_db),
+):
+    """Admin only: every recruiter who has signed up, and whether they are approved."""
+    rows = (
+        db.query(Recruiter, User, RecruiterOrg)
+        .join(User, User.id == Recruiter.user_id)
+        .outerjoin(RecruiterOrg, RecruiterOrg.id == Recruiter.org_id)
+        .order_by(User.email)
+        .limit(500)
+        .all()
+    )
+    return [
+        {
+            "email": u.email,
+            "name": r.name,
+            "designation": r.designation,
+            "company_name": o.name if o else None,
+            "company_domain": o.domain if o else None,
+            "email_verified": bool(u.is_verified),
+            "approved": _is_approved_recruiter(u.email),
+        }
+        for r, u, o in rows
+    ]
