@@ -30,6 +30,20 @@ def _csv_env(name: str) -> set[str]:
     return {item.strip().lower() for item in os.environ.get(name, "").split(",") if item.strip()}
 
 
+def _is_approved_recruiter(email: str) -> bool:
+    """
+    A recruiter is approved if their exact email is in APPROVED_RECRUITER_EMAILS,
+    or their email domain is in APPROVED_RECRUITER_DOMAINS (comma separated).
+    With neither setting, nobody is approved.
+    """
+    email = (email or "").strip().lower()
+    if not email or "@" not in email:
+        return False
+    if email in _csv_env("APPROVED_RECRUITER_EMAILS"):
+        return True
+    return email.split("@")[-1] in _csv_env("APPROVED_RECRUITER_DOMAINS")
+
+
 def _create_verification_token(db: Session, user: User, purpose: str, hours: int) -> str:
     raw_token = generate_raw_token()
     record = EmailVerification(
@@ -147,6 +161,13 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
     user = db.query(User).filter(User.email == email).first()
     if user is None or not verify_password(payload.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Invalid email or password")
+
+    # Recruiters can log in only after the portal admin has approved them.
+    if user.role == UserRole.recruiter and not _is_approved_recruiter(user.email):
+        raise HTTPException(
+            status_code=403,
+            detail="Your recruiter account is waiting for approval from the portal admin.",
+        )
 
     if not user.is_verified:
         # Demo/testing only: emails listed in AUTO_VERIFY_EMAILS (a Render setting,
