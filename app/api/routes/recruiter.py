@@ -32,6 +32,13 @@ MAX_RESULTS = 50
 # return, because the score filter runs after the database query.
 SCORE_FILTER_SCAN_LIMIT = 300
 
+LABEL_TEXT = {
+    "qr_verified": "QR verified: the issuer's own verification link was checked.",
+    "admin_reviewed": "Admin reviewed: a portal admin checked this document.",
+    "ai_assisted": "AI-assisted: read by AI, not confirmed by the issuer.",
+    "text_matched": "Text matched: name and issuer found on the document, not confirmed by the issuer.",
+}
+
 
 def _photo_url(student: Student) -> str | None:
     if not student.profile_photo_path:
@@ -43,6 +50,49 @@ def _photo_url(student: Student) -> str | None:
         # instead of failing the whole request.
         return None
     return f"{BACKEND_BASE_URL}/uploads/{relative}"
+
+
+# ---------- Verification labels ----------
+def _document_label(document) -> str | None:
+    """How a verified document was checked. None means it is not verified."""
+    if document.verification_status != "verified":
+        return None
+    details = document.verification_details
+    if not isinstance(details, dict):
+        details = {}
+    if details.get("manually_reviewed_by"):
+        return "admin_reviewed"
+    if document.qr_found or details.get("qr_found"):
+        return "qr_verified"
+    if details.get("ai_review"):
+        return "ai_assisted"
+    return "text_matched"
+
+
+def _label_counts(documents) -> dict:
+    counts = {"qr_verified": 0, "admin_reviewed": 0, "ai_assisted": 0, "text_matched": 0}
+    for document in documents:
+        label = _document_label(document)
+        if label:
+            counts[label] += 1
+    return counts
+
+
+def _summary_text(counts: dict, student: Student) -> str:
+    parts = []
+    if counts["qr_verified"]:
+        parts.append(f"{counts['qr_verified']} QR verified")
+    if counts["admin_reviewed"]:
+        parts.append(f"{counts['admin_reviewed']} admin reviewed")
+    if counts["ai_assisted"]:
+        parts.append(f"{counts['ai_assisted']} AI-assisted")
+    if counts["text_matched"]:
+        parts.append(f"{counts['text_matched']} text matched")
+    if student.github_username:
+        parts.append("GitHub account found")
+    if student.leetcode_username:
+        parts.append("LeetCode account found")
+    return " · ".join(parts)
 
 
 # ---------- Recruiter approval (controlled from Render settings) ----------
@@ -148,14 +198,22 @@ def search_candidates(
             if best < min_score:
                 continue
 
-        verified_count = sum(1 for d in student.documents if d.verification_status == "verified")
+        counts = _label_counts(student.documents)
         results.append(
             CandidateSummary(
                 id=student.id,
                 name=student.name,
                 discipline=student.discipline,
                 top_skills=top,
-                verified_documents_count=verified_count,
+                verified_documents_count=sum(counts.values()),
+                qr_verified_count=counts["qr_verified"],
+                admin_reviewed_count=counts["admin_reviewed"],
+                ai_assisted_count=counts["ai_assisted"],
+                text_matched_count=counts["text_matched"],
+                github_found=bool(student.github_username),
+                leetcode_found=bool(student.leetcode_username),
+                linkedin_listed=bool(student.linkedin_url),
+                verification_summary=_summary_text(counts, student),
             )
         )
         if len(results) >= MAX_RESULTS:
@@ -203,6 +261,60 @@ def get_candidate_resume(
         verified_documents_count=verified_count,
         language_scores=compute_language_scores(db, student.id),
     )
+
+
+# ---------- b2) CANDIDATE VERIFICATION SUMMARY ----------
+@router.get("/candidate/{student_id}/verification-summary")
+def get_candidate_verification_summary(
+    student_id: UUID,
+    recruiter: Recruiter = Depends(get_current_recruiter),
+    db: Session = Depends(get_db),
+):
+    """How each of this candidate's claims was checked, in plain labels."""
+    student = db.query(Student).filter(Student.id == student_id).first()
+    if student is None:
+        raise HTTPException(status_code=404, detail="Candidate not found")
+
+    documents = []
+    not_verified = 0
+    for document in student.documents:
+        label = _document_label(document)
+        if label is None:
+            not_verified += 1
+            continue
+        doc_type = getattr(document.type, "value", document.type)
+        documents.append({
+            "document_id": str(document.id),
+            "type": str(doc_type),
+            "label": label,
+            "label_text": LABEL_TEXT[label],
+            "issuer_domain": document.qr_domain if label == "qr_verified" else None,
+            "added_at": document.created_at.isoformat() if document.created_at else None,
+        })
+
+    return {
+        "student_id": str(student.id),
+        "name": student.name,
+        "verified_documents": documents,
+        "documents_not_verified": not_verified,
+        "profiles": {
+            "github": {
+                "status": "account_found" if student.github_username else "not_checked",
+                "text": "GitHub account found. This does not prove the account belongs to the student."
+                if student.github_username else "GitHub not checked.",
+            },
+            "leetcode": {
+                "status": "account_found" if student.leetcode_username else "not_checked",
+                "text": "LeetCode account found. This does not prove the account belongs to the student."
+                if student.leetcode_username else "LeetCode not checked.",
+            },
+            "linkedin": {
+                "status": "listed" if student.linkedin_url else "not_provided",
+                "text": "LinkedIn link listed by the student. Not verified."
+                if student.linkedin_url else "No LinkedIn link.",
+            },
+        },
+    }
 
 
 # ---------- c) BOOK INTERVIEW ----------
