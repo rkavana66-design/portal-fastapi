@@ -14,6 +14,16 @@ class CandidateSummary(BaseModel):
     discipline: Optional[str] = None
     top_skills: list[LanguageScoreSchema] = []
     verified_documents_count: int = 0
+    # How the verified documents were checked (see recruiter.py).
+    qr_verified_count: int = 0
+    admin_reviewed_count: int = 0
+    ai_assisted_count: int = 0
+    text_matched_count: int = 0
+    # External profiles: "found" means the account exists, not that it is theirs.
+    github_found: bool = False
+    leetcode_found: bool = False
+    linkedin_listed: bool = False
+    verification_summary: str = ""
 
 
 # ---------- Interview booking ----------
