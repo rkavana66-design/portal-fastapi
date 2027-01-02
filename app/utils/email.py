@@ -102,9 +102,12 @@ def send_email(to_email: str, subject: str, html_body: str) -> bool:
         if not sender_email:
             print("[EMAIL] EMAIL_FROM is not set or is not a valid address.", flush=True)
             return False
-        if provider == "brevo":
-            return _send_brevo(to_email, subject, html_body, sender_name, sender_email)
-        return _send_resend(to_email, subject, html_body, sender_name, sender_email)
+        print(f"[EMAIL] Trying to send with {provider}.", flush=True)
+        send = _send_brevo if provider == "brevo" else _send_resend
+        accepted = send(to_email, subject, html_body, sender_name, sender_email)
+        if accepted:
+            print(f"[EMAIL] Accepted by {provider}.", flush=True)
+        return accepted
     except Exception as e:
         print(f"[EMAIL] Sending failed: {type(e).__name__}: {str(e)[:200]}", flush=True)
         return False
