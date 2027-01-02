@@ -142,7 +142,10 @@ def resend_verification(payload: ResendVerificationRequest, request: Request, db
     generic = MessageResponse(message="If that account exists and is unverified, a new link was sent.")
     user = db.query(User).filter(User.email == email).first()
     if user is None or user.is_verified:
+        reason = "no account found" if user is None else "already verified"
+        print(f"[EMAIL] resend-verification: nothing sent, {reason}.", flush=True)
         return generic
+    print("[EMAIL] resend-verification: account found.", flush=True)
 
     raw_token = _create_verification_token(db, user, "verify_email", VERIFY_TOKEN_HOURS)
     link = f"{settings.client_url}/verify-email/{raw_token}"
@@ -196,7 +199,9 @@ def forgot_password(payload: ForgotPasswordRequest, request: Request, db: Sessio
     generic = MessageResponse(message="If that email is registered, a reset link has been sent.")
     user = db.query(User).filter(User.email == email).first()
     if user is None:
+        print("[EMAIL] forgot-password: no account found.", flush=True)
         return generic
+    print("[EMAIL] forgot-password: account found.", flush=True)
 
     raw_token = _create_verification_token(db, user, "reset_password", RESET_TOKEN_HOURS)
     link = f"{settings.client_url}/reset-password/{raw_token}"
