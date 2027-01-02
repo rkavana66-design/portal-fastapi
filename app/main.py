@@ -9,7 +9,7 @@ from app.db.session import Base, engine, SessionLocal
 from app.models import models  # noqa: F401 — ensures models are registered before create_all
 from app.models.models import User, UserRole
 from app.api.routes import (
-    auth, examples, student, verification, assessment, recruiter, insights, setup_tools,
+    auth, examples, student, verification, assessment, recruiter, insights,
 )
 from app.core.config import settings
 from app.core.security import hash_password
@@ -41,7 +41,6 @@ app.include_router(verification.student_alias_router)
 app.include_router(assessment.router)
 app.include_router(recruiter.router)
 app.include_router(insights.router)
-app.include_router(setup_tools.router)
 
 
 @app.on_event("startup")
